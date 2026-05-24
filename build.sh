@@ -12,6 +12,14 @@ HOST_HOME="${HOST_HOME:-$HOME}"
 TAG="${DAUKER_IMAGE:-dauker:latest}"
 
 echo "Building $TAG for ${HOST_USER} (${HOST_UID}:${HOST_GID}), HOME=${HOST_HOME}"
+
+# Allow forcing the legacy builder if buildx is broken (DAUKER_LEGACY_BUILD=1)
+# or if buildx reports its default builder is in an error state.
+if [[ "${DAUKER_LEGACY_BUILD:-0}" == "1" ]] || docker buildx ls 2>&1 | grep -q "error"; then
+  echo "Using legacy builder (buildx unavailable)"
+  export DOCKER_BUILDKIT=0
+fi
+
 exec docker build \
   --build-arg HOST_USER="$HOST_USER" \
   --build-arg HOST_UID="$HOST_UID" \
