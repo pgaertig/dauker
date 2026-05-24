@@ -82,8 +82,11 @@ if command -v xhost >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
 fi
 
 # ---- assemble docker run flags ---------------------------------------------
+DOCKER_TTY_FLAGS=(--rm -i)
+[[ -t 0 && -t 1 ]] && DOCKER_TTY_FLAGS+=(-t)
+
 DOCKER_FLAGS=(
-  --rm -it
+  "${DOCKER_TTY_FLAGS[@]}"
   --name "dauker-$$"
   --user "$(id -u):$(id -g)"
   --workdir "$PWD"
@@ -94,6 +97,8 @@ DOCKER_FLAGS=(
   --tmpfs "/tmp:exec,mode=1777"
   --tmpfs "/run:mode=1777"
   --tmpfs "$HOME/.cache:uid=$(id -u),gid=$(id -g),mode=0700"
+  --tmpfs "$HOME/.config:uid=$(id -u),gid=$(id -g),mode=0700"
+  --tmpfs "$HOME/.local/share:uid=$(id -u),gid=$(id -g),mode=0700"
   -e "HOME=$HOME"
   -e "USER=$(id -un)"
   -e "TERM=${TERM:-xterm-256color}"
@@ -103,12 +108,16 @@ DOCKER_FLAGS=(
   -v "$HOME/.claude:$HOME/.claude"
 )
 
+# Claude also keeps a top-level ~/.claude.json (project registry).
+[[ -f "$HOME/.claude.json" ]] && DOCKER_FLAGS+=(-v "$HOME/.claude.json:$HOME/.claude.json")
+
 # Optional mounts — only if the source exists on host.
 [[ -d "$HOME/.asdf" ]]                    && DOCKER_FLAGS+=(-v "$HOME/.asdf:$HOME/.asdf:ro")
+[[ -f "$HOME/.local/bin/asdf" ]]          && DOCKER_FLAGS+=(-v "$HOME/.local/bin/asdf:/usr/local/bin/asdf:ro")
 [[ -f "$HOME/.gitconfig" ]]               && DOCKER_FLAGS+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
 [[ -f "$HOME/.ssh/known_hosts" ]]         && DOCKER_FLAGS+=(-v "$HOME/.ssh/known_hosts:$HOME/.ssh/known_hosts:ro")
 [[ -d /tmp/.X11-unix ]]                   && DOCKER_FLAGS+=(-v "/tmp/.X11-unix:/tmp/.X11-unix")
-[[ -f "$HOME/.Xauthority" ]]              && DOCKER_FLAGS+=(-v "$HOME/.Xauthority:$HOME/.Xauthority:ro" -e "XAUTHORITY=$HOME/.Xauthority")
+[[ -f "$HOME/.Xauthority" ]]              && DOCKER_FLAGS+=(-v "$HOME/.Xauthority:$HOME/.Xauthority" -e "XAUTHORITY=$HOME/.Xauthority")
 
 if [[ -n "${SSH_AUTH_SOCK:-}" && -S "$SSH_AUTH_SOCK" ]]; then
   DOCKER_FLAGS+=(-v "$SSH_AUTH_SOCK:$SSH_AUTH_SOCK" -e "SSH_AUTH_SOCK=$SSH_AUTH_SOCK")
@@ -117,7 +126,10 @@ fi
 # GPU passthrough.
 if [[ "$GPU" == "on" ]] || { [[ "$GPU" == "auto" ]] && [[ -d /dev/dri ]]; }; then
   if [[ -d /dev/dri ]]; then
-    for dev in /dev/dri/*; do DOCKER_FLAGS+=(--device "$dev"); done
+    for dev in /dev/dri/*; do
+      [[ -c "$dev" ]] || continue
+      DOCKER_FLAGS+=(--device "$dev")
+    done
     # Add render/video group GIDs so the user can actually access the devices.
     for g in video render; do
       gid=$(getent group "$g" 2>/dev/null | cut -d: -f3 || true)
