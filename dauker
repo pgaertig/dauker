@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Dauker — run Claude Code in a Docker container, mounted as if running on host.
+# https://github.com/<you>/dauker
+set -euo pipefail
+
+IMAGE="${DAUKER_IMAGE:-dauker:latest}"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+# ---- defaults ---------------------------------------------------------------
+SAFE_MODE=0
+NET="host"
+FRESH_MCP=0
+GPU="auto"           # auto | on | off
+MEMORY=""
+CPUS=""
+SUBCMD=""            # "" | shell | build | update
+DAUKER_ARGS=()
+CLAUDE_ARGS=()
+
+# ---- arg parsing ------------------------------------------------------------
+# Subcommand if first positional arg matches; otherwise everything is forwarded.
+case "${1:-}" in
+  build|update) SUBCMD="build"; shift ;;
+  shell)        SUBCMD="shell"; shift ;;
+esac
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --safe)         SAFE_MODE=1; shift ;;
+    --net=bridge)   NET="bridge"; shift ;;
+    --net=host)     NET="host"; shift ;;
+    --fresh-mcp)    FRESH_MCP=1; shift ;;
+    --gpu)          GPU="on"; shift ;;
+    --no-gpu)       GPU="off"; shift ;;
+    --memory=*)     MEMORY="${1#--memory=}"; shift ;;
+    --cpus=*)       CPUS="${1#--cpus=}"; shift ;;
+    --help|-h)
+      sed -n '2,4p;/^# ----/,/^# ----/p' "$0" | grep -E '^# ' | sed 's/^# //'
+      cat <<'EOF'
+
+Usage: dauker [OPTIONS] [-- CLAUDE_ARGS...]
+       dauker build       # rebuild image (alias: update)
+       dauker shell       # bash shell in container instead of claude
+
+Options:
+  --safe              Re-enable Claude permission prompts (off by default in dauker).
+  --net=bridge        Use docker bridge network instead of host.
+  --net=host          Use host network (default).
+  --fresh-mcp         Use isolated MCP plugin dir (future).
+  --gpu / --no-gpu    Force GPU device mount on/off. Default: auto (mount if /dev/dri exists).
+  --memory=SIZE       Pass to docker --memory (e.g. 8g).
+  --cpus=N            Pass to docker --cpus.
+
+Everything after `--` is forwarded as-is to claude.
+EOF
+      exit 0
+      ;;
+    --) shift; CLAUDE_ARGS+=("$@"); break ;;
+    *) CLAUDE_ARGS+=("$1"); shift ;;
+  esac
+done
+
+# ---- subcommand: build ------------------------------------------------------
+if [[ "$SUBCMD" == "build" ]]; then
+  exec "${SCRIPT_DIR}/build.sh" "${CLAUDE_ARGS[@]}"
+fi
+
+# ---- preflight --------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1; then
+  echo "dauker: docker not found on PATH" >&2; exit 1
+fi
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "dauker: image '$IMAGE' not built. Run: dauker build" >&2; exit 1
+fi
+if [[ -z "${DISPLAY:-}" ]]; then
+  echo "dauker: warning: \$DISPLAY unset — GUI windows from container won't appear" >&2
+fi
+
+# Grant X access to local user (scoped, not blanket xhost +).
+if command -v xhost >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
+  xhost +SI:localuser:"$(id -un)" >/dev/null 2>&1 || true
+fi
+
+# ---- assemble docker run flags ---------------------------------------------
+DOCKER_FLAGS=(
+  --rm -it
+  --name "dauker-$$"
+  --user "$(id -u):$(id -g)"
+  --workdir "$PWD"
+  --network "$NET"
+  --cap-drop ALL
+  --security-opt no-new-privileges
+  --read-only
+  --tmpfs "/tmp:exec,mode=1777"
+  --tmpfs "/run:mode=1777"
+  -e "HOME=$HOME"
+  -e "USER=$(id -un)"
+  -e "TERM=${TERM:-xterm-256color}"
+  -e "DISPLAY=${DISPLAY:-}"
+  -e "DAUKER=1"
+  -v "$PWD:$PWD"
+  -v "$HOME/.claude:$HOME/.claude"
+)
+
+# Optional mounts — only if the source exists on host.
+[[ -d "$HOME/.asdf" ]]                    && DOCKER_FLAGS+=(-v "$HOME/.asdf:$HOME/.asdf:ro")
+[[ -f "$HOME/.gitconfig" ]]               && DOCKER_FLAGS+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
+[[ -f "$HOME/.ssh/known_hosts" ]]         && DOCKER_FLAGS+=(-v "$HOME/.ssh/known_hosts:$HOME/.ssh/known_hosts:ro")
+[[ -d /tmp/.X11-unix ]]                   && DOCKER_FLAGS+=(-v "/tmp/.X11-unix:/tmp/.X11-unix")
+[[ -f "$HOME/.Xauthority" ]]              && DOCKER_FLAGS+=(-v "$HOME/.Xauthority:$HOME/.Xauthority:ro" -e "XAUTHORITY=$HOME/.Xauthority")
+
+if [[ -n "${SSH_AUTH_SOCK:-}" && -S "$SSH_AUTH_SOCK" ]]; then
+  DOCKER_FLAGS+=(-v "$SSH_AUTH_SOCK:$SSH_AUTH_SOCK" -e "SSH_AUTH_SOCK=$SSH_AUTH_SOCK")
+fi
+
+# GPU passthrough.
+if [[ "$GPU" == "on" ]] || { [[ "$GPU" == "auto" ]] && [[ -d /dev/dri ]]; }; then
+  if [[ -d /dev/dri ]]; then
+    for dev in /dev/dri/*; do DOCKER_FLAGS+=(--device "$dev"); done
+    # Add render/video group GIDs so the user can actually access the devices.
+    for g in video render; do
+      gid=$(getent group "$g" 2>/dev/null | cut -d: -f3 || true)
+      [[ -n "$gid" ]] && DOCKER_FLAGS+=(--group-add "$gid")
+    done
+  fi
+fi
+
+# Persistent volumes for caches that should survive --rm.
+DOCKER_FLAGS+=(
+  -v "dauker-npm-cache:$HOME/.npm"
+  -v "dauker-history:$HOME/.local/share/dauker-history"
+)
+# Symlink target — bash_history under the persistent volume.
+DOCKER_FLAGS+=(-e "HISTFILE=$HOME/.local/share/dauker-history/bash_history")
+
+# Resource limits.
+[[ -n "$MEMORY" ]] && DOCKER_FLAGS+=(--memory "$MEMORY")
+[[ -n "$CPUS"  ]]  && DOCKER_FLAGS+=(--cpus "$CPUS")
+
+# Skip-permissions default: ON unless --safe given.
+CLAUDE_FINAL_ARGS=()
+if [[ "$SAFE_MODE" -eq 0 ]]; then
+  CLAUDE_FINAL_ARGS+=(--dangerously-skip-permissions)
+fi
+CLAUDE_FINAL_ARGS+=("${CLAUDE_ARGS[@]}")
+
+# ---- exec -------------------------------------------------------------------
+if [[ "$SUBCMD" == "shell" ]]; then
+  exec docker run "${DOCKER_FLAGS[@]}" "$IMAGE" bash --rcfile /etc/dauker.bashrc
+fi
+
+exec docker run "${DOCKER_FLAGS[@]}" "$IMAGE" claude "${CLAUDE_FINAL_ARGS[@]}"
