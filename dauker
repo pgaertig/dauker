@@ -35,8 +35,8 @@ while [[ $# -gt 0 ]]; do
     --memory=*)     MEMORY="${1#--memory=}"; shift ;;
     --cpus=*)       CPUS="${1#--cpus=}"; shift ;;
     --help|-h)
-      sed -n '2,4p;/^# ----/,/^# ----/p' "$0" | grep -E '^# ' | sed 's/^# //'
       cat <<'EOF'
+Dauker — run Claude Code in a Docker container.
 
 Usage: dauker [OPTIONS] [-- CLAUDE_ARGS...]
        dauker build       # rebuild image (alias: update)
@@ -93,6 +93,7 @@ DOCKER_FLAGS=(
   --read-only
   --tmpfs "/tmp:exec,mode=1777"
   --tmpfs "/run:mode=1777"
+  --tmpfs "$HOME/.cache:uid=$(id -u),gid=$(id -g),mode=0700"
   -e "HOME=$HOME"
   -e "USER=$(id -un)"
   -e "TERM=${TERM:-xterm-256color}"
