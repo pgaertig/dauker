@@ -25,7 +25,7 @@ cd dauker
 ./install.sh       # symlinks ~/.local/bin/dauker -> ./dauker
 ```
 
-The image build takes a few minutes (Chromium download).
+The image build takes a few minutes (Chromium + Firefox download).
 
 ## Usage
 

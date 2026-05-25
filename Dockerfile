@@ -13,13 +13,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ripgrep fd-find jq curl ca-certificates \
       xauth less procps openssh-client gosu \
+      libatomic1 \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g @anthropic-ai/claude-code
 
 RUN npm install -g playwright @playwright/mcp \
-    && npx -y playwright install --with-deps chromium \
+    && npx -y playwright install --with-deps chromium firefox \
     && chmod -R a+rX ${PLAYWRIGHT_BROWSERS_PATH}
 
 RUN if getent group ${HOST_GID} >/dev/null; then \
@@ -35,7 +36,9 @@ RUN if getent group ${HOST_GID} >/dev/null; then \
       useradd -m -u ${HOST_UID} -g ${HOST_GID} -d ${HOST_HOME} -s /bin/bash ${HOST_USER}; \
     fi \
     && mkdir -p ${HOST_HOME} \
-    && chown ${HOST_UID}:${HOST_GID} ${HOST_HOME} \
+       ${HOST_HOME}/.npm \
+       ${HOST_HOME}/.local/share/dauker-history \
+    && chown -R ${HOST_UID}:${HOST_GID} ${HOST_HOME} \
     && (groupadd -f video && usermod -aG video ${HOST_USER}) || true
 
 COPY config/entrypoint.sh /usr/local/bin/dauker-entrypoint

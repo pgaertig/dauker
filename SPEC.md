@@ -40,7 +40,7 @@ A: User redirected: **mount host `~/.asdf` read-only, container prompts user to 
 A: **Image has Claude CLI + its Node baked in** so Claude always works. asdf mount is for *project* runtimes only. Entrypoint **checks that the asdf mount is available on start** and warns if not.
 
 **Q: Playwright browser source?**
-A: **Bake Chromium into the image** at build time. Larger image, but instant first-run and survives volume wipes.
+A: **Bake Chromium and Firefox into the image** at build time. Larger image, but instant first-run and survives volume wipes.
 
 **Q: Host service access?**
 A: **`--net=host` by default.** Maximum compatibility with how host-installed Claude already works. Accepts the network-isolation tradeoff.
@@ -90,7 +90,7 @@ A: **On by default.** Mount `/dev/dri` if present on host; add user to `video` g
 6. **Ephemeral container** — `--rm` per launch.
 7. **Default-hardened security** — drop caps, no-new-privileges, read-only rootfs except volumes. Network open. Inside the container, **`--dangerously-skip-permissions` is the default** for Claude (isolation justifies it); `dauker --safe` re-enables prompts.
 8. **Toolchain split:**
-   - Image contains: Debian/Ubuntu base + Node LTS + Claude Code CLI (npm-installed at build) + Chromium + Playwright system deps + small CLI utilities (git, ripgrep, fd, jq, curl).
+   - Image contains: Debian/Ubuntu base + Node LTS + Claude Code CLI (npm-installed at build) + Chromium + Firefox + Playwright system deps + small CLI utilities (git, ripgrep, fd, jq, curl).
    - Host `~/.asdf` mounted RO at the same path for *project* runtimes.
    - Entrypoint verifies the asdf mount and **warns-and-continues** if missing — Claude still works.
 9. **`--net=host` by default** — container shares host network stack.
@@ -120,14 +120,14 @@ All resolved through Rounds 2–5. Summary:
 
 | # | Topic | Resolution |
 |---|---|---|
-| A1 | Image layering | Single image, Chromium baked in |
+| A1 | Image layering | Single image, Chromium + Firefox baked in |
 | A2 | Container model | Ephemeral, `--rm` per invocation |
 | A3 | Sidecar vs standalone | Sidecar — assumes host has logged-in Claude |
 | A17 | Entrypoint language | Bash prototype |
 | B4 | `~/.claude/` exposure | Full RW mount |
 | B5 | MCP servers | Reuse host plugins as-is; future `--fresh-mcp` escape hatch |
 | C6 | Display | X11/XWayland only |
-| C7 | Playwright browser | Chromium baked into image |
+| C7 | Playwright browser | Chromium + Firefox baked into image |
 | C8 | GPU | On by default (mount `/dev/dri`) |
 | D9 | Auto-detect MCP in image | Moot — host plugins reused |
 | D10 | Host service access | `--net=host` default |
@@ -144,7 +144,7 @@ All resolved through Rounds 2–5. Summary:
 
 ```
 dauker/
-  Dockerfile          # debian-slim + node + claude CLI + chromium + utils
+  Dockerfile          # debian-slim + node + claude CLI + chromium + firefox + utils
   dauker              # host entrypoint (bash): parses args, runs `docker run ...`
   build.sh            # `docker build -t dauker:latest .`
   install.sh          # symlinks ~/.local/bin/dauker -> ./dauker

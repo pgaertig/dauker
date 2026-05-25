@@ -118,6 +118,7 @@ DOCKER_FLAGS=(
 [[ -f "$HOME/.ssh/known_hosts" ]]         && DOCKER_FLAGS+=(-v "$HOME/.ssh/known_hosts:$HOME/.ssh/known_hosts:ro")
 [[ -d /tmp/.X11-unix ]]                   && DOCKER_FLAGS+=(-v "/tmp/.X11-unix:/tmp/.X11-unix")
 [[ -f "$HOME/.Xauthority" ]]              && DOCKER_FLAGS+=(-v "$HOME/.Xauthority:$HOME/.Xauthority" -e "XAUTHORITY=$HOME/.Xauthority")
+[[ -d /opt/ms-playwright ]]               && DOCKER_FLAGS+=(-v "/opt/ms-playwright:/opt/ms-playwright:ro")
 
 if [[ -n "${SSH_AUTH_SOCK:-}" && -S "$SSH_AUTH_SOCK" ]]; then
   DOCKER_FLAGS+=(-v "$SSH_AUTH_SOCK:$SSH_AUTH_SOCK" -e "SSH_AUTH_SOCK=$SSH_AUTH_SOCK")
